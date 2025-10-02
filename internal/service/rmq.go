@@ -29,7 +29,7 @@ func NewRmq(ctx context.Context, url string) (*Rabbit, error) {
 	err = channel.Confirm(false)
 	utils.FatalOnError(err, "Failed confirm Channel")
 	rb := &Rabbit{Conn: c, Ctx: ctx, Channel: channel}
-	createQueue(ctx, rb, "logs")
+	createQueue(rb, "logs")
 	return rb, nil
 }
 
@@ -108,12 +108,26 @@ func RunConsumer(ctx context.Context, r *Rabbit, sink *ClickHouse, queue string,
 				if o.ColumnName == "" {
 					continue
 				}
+
+				val := uncase.DetectType(o.Value)
+
+				if mv, ok := val.(map[string]any); ok {
+					// Это случай массива объектов → DetectType вернул {"items.name": [...], "items.qty": [...]}
+					for k, v2 := range mv {
+						row[k] = v2
+					}
+					// ВАЖНО: здесь НЕ добавляем row[o.ColumnName]!
+					continue
+				}
+
+				// Обычные поля (username, caseName и т.п.)
 				if !uncase.IsSafeIdent(o.ColumnName) {
 					log.Printf("SKIP unsafe column: %q", o.ColumnName)
 					continue
 				}
-				row[o.ColumnName] = uncase.DetectType(o.Value)
+				row[o.ColumnName] = val
 			}
+
 			row["_ingested_at"] = time.Now().UTC().Format("2006-01-02 15:04:05.000")
 
 			rowJSON, _ := json.Marshal(row)
@@ -139,7 +153,7 @@ func RunConsumer(ctx context.Context, r *Rabbit, sink *ClickHouse, queue string,
 	}
 }
 
-func createQueue(ctx context.Context, r *Rabbit, queueName string) {
+func createQueue(r *Rabbit, queueName string) {
 	args := amqp091.Table{
 		"x-message-ttl": int32(172800000),
 	}

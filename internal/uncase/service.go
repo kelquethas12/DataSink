@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,23 +28,29 @@ func DetectType(v any) any {
 	switch x := v.(type) {
 	case nil:
 		return nil
+
 	case bool:
 		return x
+
 	case float64:
 		if !math.IsNaN(x) && !math.IsInf(x, 0) && x == float64(int64(x)) {
 			return int64(x)
 		}
 		return x
+
 	case float32:
 		f := float64(x)
 		if !math.IsNaN(f) && !math.IsInf(f, 0) && f == float64(int64(f)) {
 			return int64(f)
 		}
 		return f
+
 	case int, int8, int16, int32, int64:
 		return toInt64(x)
+
 	case uint, uint8, uint16, uint32, uint64:
 		return toUint64(x)
+
 	case string:
 		s := strings.TrimSpace(x)
 		l := strings.ToLower(s)
@@ -61,19 +68,47 @@ func DetectType(v any) any {
 			}
 		}
 		return x
+
 	case []byte:
 		return string(x)
+
 	case []any:
+		if len(x) > 0 {
+			if firstMap, ok := x[0].(map[string]any); ok {
+				keys := make([]string, 0, len(firstMap))
+				for k := range firstMap {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+
+				result := make(map[string]any, len(keys))
+				for _, k := range keys {
+					result["items."+k] = make([]any, 0, len(x))
+				}
+
+				for _, elem := range x {
+					if m, ok := elem.(map[string]any); ok {
+						for _, k := range keys {
+							col := "items." + k
+							result[col] = append(result[col].([]any), DetectType(m[k]))
+						}
+					}
+				}
+				return result
+			}
+		}
 		out := make([]any, len(x))
 		for i := range x {
 			out[i] = DetectType(x[i])
 		}
 		return out
+
 	case map[string]any:
 		for k, v2 := range x {
 			x[k] = DetectType(v2)
 		}
 		return x
+
 	default:
 		return v
 	}
@@ -116,10 +151,21 @@ func ToCHType(v any) string {
 	case string:
 		return "Nullable(String)"
 	case []any:
+		if len(v) > 0 {
+			if firstMap, ok := v[0].(map[string]any); ok {
+				cols := make([]string, 0, len(firstMap))
+				for k, fv := range firstMap {
+					cols = append(cols, fmt.Sprintf("%s %s", k, toBaseCHType(DetectTypeSafe(fv))))
+				}
+				sort.Strings(cols)
+				return "Nested(" + strings.Join(cols, ", ") + ")"
+			}
+		}
 		inner := arrayInnerType(v)
-		return "Nullable(Array(" + inner + "))"
+		return "Array(" + inner + ")"
 	case map[string]any:
 		return "Nullable(JSON)"
+
 	default:
 		return "Nullable(String)"
 	}
